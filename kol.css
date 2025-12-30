@@ -1,0 +1,69 @@
+INSERT INTO sales_large (
+    date_key,
+    customer_key,
+    product_key,
+    store_key,
+    salesperson_key,
+    quantity,
+    sales_amount
+)
+SELECT
+    d.date_key,
+    c.customer_key,
+    p.product_key,
+    s.store_key,
+    sp.salesperson_key,
+    sf.quantity,
+    sf.quantity * p.unit_price AS sales_amount
+FROM sales_fact sf
+JOIN dim_date d
+    ON sf.sales_date = d.full_date
+JOIN dim_customer c
+    ON sf.customer_id = c.customer_id
+JOIN product_dimension p
+    ON sf.product_id = p.product_id
+JOIN store_dim s
+    ON sf.store_id = s.store_id
+JOIN salesperson sp
+    ON sf.salesperson_id = sp.salesperson_id;
+
+
+
+
+
+CREATE TABLE IF NOT EXISTS Audit_HighValue (AuditID SERIAL PRIMARY KEY, SalesID INT, Amount DECIMAL, AuditDate TIMESTAMP);
+CREATE OR REPLACE FUNCTION func_AuditHighValue() RETURNS TRIGGER AS 'BEGIN IF NEW.TotalAmount > 2000 THEN INSERT INTO Audit_HighValue (SalesID, Amount, AuditDate) VALUES (NEW.SalesFactID, NEW.TotalAmount, NOW()); END IF; RETURN NEW; END;' LANGUAGE plpgsql;
+CREATE TRIGGER trg_HighValueCheck AFTER INSERT ON Fact_Sales_Row FOR EACH ROW EXECUTE PROCEDURE func_AuditHighValue();
+
+INSERT INTO Fact_Sales_Row (DateKey, ProductKey, CustomerKey, PaymentKey, QuantitySold, TotalAmount) VALUES (20251225, 501, 101, 1, 1, 2500.00);
+SELECT * FROM Audit_HighValue;
+
+CREATE OR REPLACE FUNCTION fn_GetCustomerSpend(p_CustKey INT) RETURNS DECIMAL AS 'DECLARE v_Total DECIMAL; BEGIN SELECT SUM(TotalAmount) INTO v_Total FROM Fact_Sales WHERE CustomerKey = p_CustKey; RETURN COALESCE(v_Total, 0); END;' LANGUAGE plpgsql;
+
+SELECT fn_GetCustomerSpend(101) AS Total_Customer_Spend;
+SELECT COALESCE(d.MonthName, 'All Months') AS Month, COALESCE(p.Category, 'All Categories') AS Category, SUM(f.TotalAmount) AS TotalRevenue FROM Fact_Sales f JOIN Dim_Date d ON 
+f.DateKey = d.DateKey JOIN Dim_Product p ON f.ProductKey = p.ProductKey GROUP BY ROLLUP(d.MonthName, p.Category) HAVING SUM(f.TotalAmount) > 500;
+
+INSERT INTO Fact_Sales_Row SELECT * FROM Fact_Sales WHERE SalesFactID NOT IN (SELECT SalesFactID FROM Fact_Sales_Row);
+EXPLAIN ANALYZE SELECT AVG(TotalAmount), SUM(QuantitySold) FROM Fact_Sales_Row;
+EXPLAIN ANALYZE SELECT AVG(TotalAmount), SUM(QuantitySold) FROM Fact_Sales;
+EXPLAIN ANALYZE SELECT * FROM Fact_Sales WHERE CustomerKey = 101;
+CREATE INDEX idx_sales_customer ON Fact_Sales(CustomerKey);
+
+CREATE TABLE Fact_Sales_Partitioned (
+    SalesFactID SERIAL,
+    DateKey INT,
+    ProductKey INT,
+    CustomerKey INT,
+    PaymentKey INT,
+    QuantitySold INT,
+    TotalAmount DECIMAL(12, 2)
+) WITH (ORIENTATION = COLUMN)
+PARTITION BY RANGE (DateKey) (
+    PARTITION p_jan VALUES LESS THAN (20250201),
+    PARTITION p_feb VALUES LESS THAN (20250301),
+    PARTITION p_mar VALUES LESS THAN (20250401),
+    PARTITION p_rest VALUES LESS THAN (MAXVALUE)
+);
+
+SELECT CustomerKey, CustomerName, Region FROM Dim_Customer WHERE CustomerKey = 101;
